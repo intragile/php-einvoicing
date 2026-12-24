@@ -555,14 +555,17 @@ function httpGet(string $url, int $timeout = 300, int $attempts = 3): string
     ]);
 
     for ($attempt = 1; ; $attempt++) {
+        error_clear_last();
         $body = @file_get_contents($url, false, $context);
         if ($body !== false) {
             return $body;
         }
+        // The suppressed warning names the cause: the HTTP status line or the connection error.
+        $reason = trim(str_replace("file_get_contents({$url}): ", '', error_get_last()['message'] ?? 'no reason given'));
         if ($attempt >= $attempts) {
-            throw new RuntimeException("Download failed after {$attempts} attempts: {$url}");
+            throw new RuntimeException("Download failed after {$attempts} attempts: {$url}: {$reason}");
         }
-        fwrite(STDERR, "Download failed, retrying ({$attempt}/{$attempts}): {$url}\n");
+        fwrite(STDERR, "Download failed, retrying ({$attempt}/{$attempts}): {$url}: {$reason}\n");
         sleep(2 ** ($attempt - 1));
     }
 }
