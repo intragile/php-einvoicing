@@ -23,6 +23,18 @@ jobs:
           extensions: dom, libxml, mbstring, zip, zlib
           coverage: none
       - run: composer update --prefer-dist --no-interaction --no-progress
+      # The official files are cached per job: their servers, AEAT above all, refuse some runners
+      # for minutes. fetch-official checks every cached file against its pinned SHA-256 sum.
+      - uses: actions/cache@v6
+        with:
+          path: |
+            .cache/official
+            tests/fixtures/verifactu
+            tests/fixtures/france-rfe
+            tests/fixtures/facturx-examples
+            tests/fixtures/peppol-*
+          key: official-${{ github.job }}-${{ hashFiles('bin/fetch-official.php', 'src/Validation/**/*Sources.php') }}
+          restore-keys: official-${{ github.job }}-
       - run: composer fetch-official
       # The VERI*FACTU schemas and the AEAT example are downloaded, never committed.
       - run: composer fetch-official -- --spain
@@ -46,6 +58,18 @@ jobs:
           coverage: none
       - run: composer validate --strict
       - run: composer update --prefer-lowest --prefer-stable --prefer-dist --no-interaction --no-progress
+      # The official files are cached per job: their servers, AEAT above all, refuse some runners
+      # for minutes. fetch-official checks every cached file against its pinned SHA-256 sum.
+      - uses: actions/cache@v6
+        with:
+          path: |
+            .cache/official
+            tests/fixtures/verifactu
+            tests/fixtures/france-rfe
+            tests/fixtures/facturx-examples
+            tests/fixtures/peppol-*
+          key: official-${{ github.job }}-${{ hashFiles('bin/fetch-official.php', 'src/Validation/**/*Sources.php') }}
+          restore-keys: official-${{ github.job }}-
       - run: composer fetch-official
       - run: composer fetch-official -- --spain
       - run: vendor/bin/phpunit
@@ -82,6 +106,18 @@ jobs:
           extensions: dom, libxml, mbstring, zip, zlib
           coverage: none
       - run: composer update --prefer-dist --no-interaction --no-progress
+      # The official files are cached per job: their servers, AEAT above all, refuse some runners
+      # for minutes. fetch-official checks every cached file against its pinned SHA-256 sum.
+      - uses: actions/cache@v6
+        with:
+          path: |
+            .cache/official
+            tests/fixtures/verifactu
+            tests/fixtures/france-rfe
+            tests/fixtures/facturx-examples
+            tests/fixtures/peppol-*
+          key: official-${{ github.job }}-${{ hashFiles('bin/fetch-official.php', 'src/Validation/**/*Sources.php') }}
+          restore-keys: official-${{ github.job }}-
       - run: composer fetch-official
       # The Factur-X parity test reads the FeRD examples, which are downloaded, never committed.
       - run: composer fetch-official -- --facturx-examples
@@ -134,6 +170,18 @@ jobs:
       - run: composer update --prefer-dist --no-interaction --no-progress --ignore-platform-req=php+
       - name: Restore the committed composer.json for the packaging tests
         run: git checkout -- composer.json
+      # The official files are cached per job: their servers, AEAT above all, refuse some runners
+      # for minutes. fetch-official checks every cached file against its pinned SHA-256 sum.
+      - uses: actions/cache@v6
+        with:
+          path: |
+            .cache/official
+            tests/fixtures/verifactu
+            tests/fixtures/france-rfe
+            tests/fixtures/facturx-examples
+            tests/fixtures/peppol-*
+          key: official-${{ github.job }}-${{ hashFiles('bin/fetch-official.php', 'src/Validation/**/*Sources.php') }}
+          restore-keys: official-${{ github.job }}-
       - run: composer fetch-official
       - run: composer fetch-official -- --spain
       - run: vendor/bin/phpunit
