@@ -116,7 +116,7 @@ final class DownloaderTest extends TestCase
         $this->expectException(RuntimeException::class);
         $this->expectExceptionMessage('timed out');
 
-        (new Downloader(opener: $opener, clock: $clock))->get('https://example.com/slow');
+        (new Downloader(opener: $opener, clock: $clock, attempts: 1))->get('https://example.com/slow');
     }
 
     public function test_non_200_names_status(): void
@@ -129,6 +129,109 @@ final class DownloaderTest extends TestCase
         $this->expectExceptionMessage('HTTP status 404');
 
         (new Downloader(opener: $opener))->get('https://example.com/missing');
+        self::assertCount(1, $opener->urls);
+    }
+
+    public function test_retries_a_failed_connection(): void
+    {
+        $opener = new ScriptedStreamOpener([false, [['HTTP/1.1 200 OK'], 'body']]);
+        $pauses = [];
+
+        $body = (new Downloader(opener: $opener, sleep: self::recorder($pauses)))->get('https://example.com/file');
+
+        self::assertSame('body', $body);
+        self::assertSame(['https://example.com/file', 'https://example.com/file'], $opener->urls);
+        self::assertSame([1], $pauses);
+    }
+
+    /**
+     * @return array<string, array{int}>
+     */
+    public static function transientStatuses(): array
+    {
+        return ['too many requests' => [429], 'server error' => [500], 'unavailable' => [503]];
+    }
+
+    #[DataProvider('transientStatuses')]
+    public function test_retries_a_transient_status(int $status): void
+    {
+        $opener = new ScriptedStreamOpener([[["HTTP/1.1 {$status} Busy"], ''], [['HTTP/1.1 200 OK'], 'body']]);
+        $pauses = [];
+
+        $body = (new Downloader(opener: $opener, sleep: self::recorder($pauses)))->get('https://example.com/file');
+
+        self::assertSame('body', $body);
+        self::assertSame([1], $pauses);
+    }
+
+    public function test_retries_a_timed_out_read(): void
+    {
+        $opener = new ScriptedStreamOpener([[['HTTP/1.1 200 OK'], 'slow'], [['HTTP/1.1 200 OK'], 'fast']]);
+        $now = 0.0;
+        $calls = 0;
+        $clock = static function () use (&$now, &$calls): float {
+            // The first read (deadline, then one check) overruns; later reads stay in time.
+            $calls++;
+            $now += $calls === 2 ? 31.0 : 0.0;
+
+            return $now;
+        };
+        $pauses = [];
+
+        $body = (new Downloader(opener: $opener, clock: $clock, sleep: self::recorder($pauses)))->get('https://example.com/file');
+
+        self::assertSame('fast', $body);
+        self::assertSame([1], $pauses);
+    }
+
+    public function test_gives_up_after_the_last_attempt(): void
+    {
+        $opener = new ScriptedStreamOpener([]);
+        $pauses = [];
+
+        try {
+            (new Downloader(opener: $opener, sleep: self::recorder($pauses)))->get('https://example.com/file');
+            self::fail('The download should have failed.');
+        } catch (RuntimeException $exception) {
+            self::assertStringContainsString('the connection could not be opened', $exception->getMessage());
+            self::assertStringContainsString('(tried 3 times)', $exception->getMessage());
+        }
+        self::assertCount(3, $opener->urls);
+        self::assertSame([1, 2], $pauses);
+    }
+
+    public function test_does_not_retry_a_size_limit(): void
+    {
+        $opener = new ScriptedStreamOpener([[['HTTP/1.1 200 OK'], str_repeat('x', 11)], [['HTTP/1.1 200 OK'], 'x']]);
+        $pauses = [];
+
+        try {
+            (new Downloader(maxBytes: 10, opener: $opener, sleep: self::recorder($pauses)))->get('https://example.com/big');
+            self::fail('The download should have failed.');
+        } catch (RuntimeException $exception) {
+            self::assertStringContainsString('larger than 10 bytes', $exception->getMessage());
+        }
+        self::assertCount(1, $opener->urls);
+    }
+
+    public function test_needs_at_least_one_attempt(): void
+    {
+        $this->expectException(InvalidArgumentException::class);
+
+        new Downloader(attempts: 0);
+    }
+
+    /**
+     * A sleep replacement that records the requested pauses instead of waiting.
+     *
+     * @param  list<int>  $pauses
+     * @return \Closure(int): void
+     */
+    private static function recorder(array &$pauses): \Closure
+    {
+        return static function (int $seconds) use (&$pauses): void {
+            $pauses[] = $seconds;
+        };
     }
 }
 
@@ -141,7 +244,8 @@ final class ScriptedStreamOpener implements StreamOpener
     public array $urls = [];
 
     /**
-     * @param  list<array{list<string>, string}>  $responses  headers and body of each response in order
+     * @param  list<array{list<string>, string}|false>  $responses  headers and body of each response in
+     *                                                              order; false for a connection that fails
      */
     public function __construct(private array $responses) {}
 
@@ -149,7 +253,7 @@ final class ScriptedStreamOpener implements StreamOpener
     {
         $this->urls[] = $url;
         $response = array_shift($this->responses);
-        if ($response === null) {
+        if ($response === null || $response === false) {
             return false;
         }
         [$headers, $body] = $response;

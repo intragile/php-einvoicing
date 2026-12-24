@@ -13,6 +13,9 @@ use RuntimeException;
  *
  * TLS peers are verified, every hop of a redirect chain must stay on HTTPS, and the download is
  * bounded in time, size and number of redirects.
+ *
+ * Transient failures (no connection, a timeout, an interrupted read, HTTP 429 or 5xx) are retried
+ * with a growing pause: official servers drop a request now and then. Other failures are final.
  */
 final class Downloader
 {
@@ -20,22 +23,40 @@ final class Downloader
 
     private const CHUNK_BYTES = 65_536;
 
+    /** Exception code of the failures that another attempt may cure. */
+    private const TRANSIENT = 1;
+
     private readonly StreamOpener $opener;
 
     /** @var Closure(): float */
     private readonly Closure $clock;
 
+    /** @var Closure(int): void */
+    private readonly Closure $sleep;
+
     /**
      * @param  ?Closure(): float  $clock  the current time in seconds; defaults to microtime(true)
+     * @param  int  $attempts  how many times a transient failure is tried in total, at least 1
+     * @param  ?Closure(int): void  $sleep  pauses for the given seconds between attempts; defaults to sleep()
+     *
+     * @throws InvalidArgumentException when $attempts is below 1
      */
     public function __construct(
         private readonly int $timeoutSeconds = 30,
         private readonly int $maxBytes = 5_000_000,
         ?StreamOpener $opener = null,
         ?Closure $clock = null,
+        private readonly int $attempts = 3,
+        ?Closure $sleep = null,
     ) {
+        if ($attempts < 1) {
+            throw new InvalidArgumentException("At least one download attempt is needed; {$attempts} given.");
+        }
         $this->opener = $opener ?? new PhpStreamOpener;
         $this->clock = $clock ?? static fn (): float => microtime(true);
+        $this->sleep = $sleep ?? static function (int $seconds): void {
+            sleep($seconds);
+        };
     }
 
     /**
@@ -43,6 +64,28 @@ final class Downloader
      * @throws RuntimeException when the download fails, times out or exceeds the size limit
      */
     public function get(string $url): string
+    {
+        for ($attempt = 1; ; $attempt++) {
+            try {
+                return $this->attempt($url);
+            } catch (RuntimeException $exception) {
+                if ($exception->getCode() !== self::TRANSIENT) {
+                    throw $exception;
+                }
+                if ($attempt >= $this->attempts) {
+                    $tries = $this->attempts === 1 ? '' : " (tried {$this->attempts} times)";
+
+                    throw new RuntimeException($exception->getMessage().$tries, 0, $exception);
+                }
+                ($this->sleep)(2 ** ($attempt - 1));
+            }
+        }
+    }
+
+    /**
+     * One download, following redirects.
+     */
+    private function attempt(string $url): string
     {
         $current = $url;
         for ($redirects = 0; ; $redirects++) {
@@ -57,7 +100,9 @@ final class Downloader
                 continue;
             }
             if ($status !== 200) {
-                throw new RuntimeException("Downloading \"{$url}\" failed: HTTP status {$status}.");
+                $transient = $status === 429 || $status >= 500;
+
+                throw new RuntimeException("Downloading \"{$url}\" failed: HTTP status {$status}.", $transient ? self::TRANSIENT : 0);
             }
 
             return $body;
@@ -74,10 +119,10 @@ final class Downloader
         try {
             $response = $this->opener->open($current, $this->timeoutSeconds);
         } catch (RuntimeException $exception) {
-            throw new RuntimeException("Downloading \"{$url}\" failed: ".$exception->getMessage(), 0, $exception);
+            throw new RuntimeException("Downloading \"{$url}\" failed: ".$exception->getMessage(), self::TRANSIENT, $exception);
         }
         if ($response === false) {
-            throw new RuntimeException("Downloading \"{$url}\" failed: the connection could not be opened.");
+            throw new RuntimeException("Downloading \"{$url}\" failed: the connection could not be opened.", self::TRANSIENT);
         }
         [$headers, $stream] = $response;
 
@@ -103,14 +148,14 @@ final class Downloader
         while (! feof($stream)) {
             $chunk = fread($stream, self::CHUNK_BYTES);
             if ($chunk === false) {
-                throw new RuntimeException("Downloading \"{$url}\" failed while reading the response.");
+                throw new RuntimeException("Downloading \"{$url}\" failed while reading the response.", self::TRANSIENT);
             }
             $body .= $chunk;
             if (strlen($body) > $this->maxBytes) {
                 throw new RuntimeException("Downloading \"{$url}\" was aborted: the file is larger than {$this->maxBytes} bytes.");
             }
             if (stream_get_meta_data($stream)['timed_out'] || ($this->clock)() > $deadline) {
-                throw new RuntimeException("Downloading \"{$url}\" timed out after {$this->timeoutSeconds} seconds.");
+                throw new RuntimeException("Downloading \"{$url}\" timed out after {$this->timeoutSeconds} seconds.", self::TRANSIENT);
             }
         }
 

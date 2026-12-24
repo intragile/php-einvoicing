@@ -538,7 +538,12 @@ function download(string $url, string $path): void
     }
 }
 
-function httpGet(string $url, int $timeout = 300): string
+/**
+ * Downloads $url, trying up to three times with a growing pause: the official servers drop a
+ * request now and then. Every failure is retried, because file_get_contents() does not tell a
+ * missing file from a lost connection; a missing file only costs a few seconds more.
+ */
+function httpGet(string $url, int $timeout = 300, int $attempts = 3): string
 {
     $context = stream_context_create([
         'http' => [
@@ -549,12 +554,17 @@ function httpGet(string $url, int $timeout = 300): string
         ],
     ]);
 
-    $body = @file_get_contents($url, false, $context);
-    if ($body === false) {
-        throw new RuntimeException("Download failed: {$url}");
+    for ($attempt = 1; ; $attempt++) {
+        $body = @file_get_contents($url, false, $context);
+        if ($body !== false) {
+            return $body;
+        }
+        if ($attempt >= $attempts) {
+            throw new RuntimeException("Download failed after {$attempts} attempts: {$url}");
+        }
+        fwrite(STDERR, "Download failed, retrying ({$attempt}/{$attempts}): {$url}\n");
+        sleep(2 ** ($attempt - 1));
     }
-
-    return $body;
 }
 
 /**

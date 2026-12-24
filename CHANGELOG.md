@@ -8,6 +8,13 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Changed
+
+- `Validation\Peppol\Downloader`, used by `einvoicing-rules install`, retries transient failures
+  (no connection, a timeout, an interrupted read, HTTP 429 or 5xx) up to three attempts in total,
+  pausing 1 and then 2 seconds. Other failures stay final. The new optional constructor arguments
+  `attempts` and `sleep` set the number of attempts and replace the pause, for example in tests.
+
 ## [1.3.0] - 2026-11-24
 
 The Spanish VERI\*FACTU core: billing records, their fingerprint and chain, the QR link, the
