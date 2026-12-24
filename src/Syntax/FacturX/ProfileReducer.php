@@ -174,7 +174,7 @@ final class ProfileReducer
         // An element whose children were all removed keeps no indentation, because a type with
         // empty content allows no character content at all, not even whitespace. Its comments
         // described the removed content, so they go too.
-        if ($emptied && $element->firstElementChild === null) {
+        if ($emptied && $element->childElementCount === 0) {
             self::clearEmptied($element);
         }
     }

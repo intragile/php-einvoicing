@@ -704,7 +704,7 @@ final class Evaluator
         $left = self::sub($predicate, 2);
         $right = self::sub($predicate, 3);
         [$attribute, $operand] = self::isAttributeStep($left) ? [$left, $right] : (self::isAttributeStep($right) ? [$right, $left] : [null, null]);
-        if ($attribute === null || $operand === null || ! self::isFocusFree($operand)) {
+        if ($attribute === null || ! self::isFocusFree($operand)) {
             return null;
         }
         $name = self::sub($attribute, 2);
